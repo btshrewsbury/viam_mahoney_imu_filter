@@ -1,0 +1,311 @@
+# Mahony IMU Filter — Viam Movement Sensor Module
+
+A [Viam](https://www.viam.com) modular component that implements the **Mahony AHRS filter** to fuse raw gyroscope and accelerometer data into stable orientation estimates. It exposes the result as a standard `movement_sensor` component, making it a drop-in addition to any Viam-powered robot.
+
+---
+
+## What Is a Mahony Filter?
+
+An Inertial Measurement Unit (IMU) provides two complementary but individually imperfect signals:
+
+- **Gyroscope** — measures angular velocity accurately in the short term but drifts over time due to small bias errors that integrate into large orientation errors.
+- **Accelerometer** — gives an absolute reference to gravity (and therefore roll and pitch) but is noisy and corrupted by any linear acceleration of the body.
+
+A **Mahony filter** is a sensor fusion algorithm that combines both signals to get the best of each. It uses the accelerometer as a long-term correction signal to continuously counteract gyroscope drift, while relying on the gyroscope for fast, smooth short-term tracking. Internally it represents orientation as a **quaternion** — a four-component mathematical object that describes rotation in full 3D space without the gimbal lock problems of Euler angles.
+
+The filter runs a proportional-integral (PI) feedback loop. On each update step it:
+
+1. Integrates the gyroscope to propagate the current orientation estimate forward in time.
+2. Computes the error between the accelerometer measurement and the gravity direction predicted by the current quaternion.
+3. Applies a **proportional correction** (`kp`) to immediately push the estimate toward the accelerometer reference.
+4. Accumulates an **integral correction** (`ki`) to cancel out persistent gyroscope bias over time.
+
+The result is a smooth, drift-corrected orientation that updates in real time with very low computational cost.
+
+---
+
+## Mahony vs. Kalman Filter
+
+A Kalman filter is often the first approach people reach for in sensor fusion problems. For an IMU it works, but carries significant trade-offs compared to Mahony.
+
+### Dimensionality
+
+A typical Kalman-based IMU filter (like the one in [rocheparadox/Kalman-Filter-Python-for-mpu6050](https://github.com/rocheparadox/Kalman-Filter-Python-for-mpu6050)) runs **two independent 1D filters** — one for roll, one for pitch. Yaw is simply not estimated because there is no absolute yaw reference without a magnetometer. This works for some applications but means the filter cannot produce a full 3D orientation.
+
+The Mahony filter operates on a **quaternion in full 3D space**. Roll, pitch, and yaw are all tracked simultaneously in a single unified state. Yaw will still drift over time without a magnetometer, but the orientation estimate is internally consistent and handles any attitude — including situations that would cause gimbal lock in a two-axis Euler approach.
+
+### Computational Cost
+
+A Kalman filter maintains a covariance matrix and computes a Kalman gain at every step. For a full 3D orientation Kalman filter this involves repeated matrix multiplications and inversions — expensive operations on small embedded processors or when running many sensors simultaneously.
+
+The Mahony filter uses only **vector cross products, dot products, and quaternion multiplication** — all simple arithmetic. It runs comfortably at hundreds of Hz on a Raspberry Pi alongside other robot workloads.
+
+### Tuning
+
+A Kalman filter requires you to specify process noise covariance (`Q`) and measurement noise covariance (`R`) matrices. These values are difficult to determine from first principles and often require careful empirical measurement of your specific sensor's noise characteristics.
+
+Mahony has just two scalar gains:
+
+| Parameter | Effect |
+|-----------|--------|
+| `kp` | How aggressively the accelerometer corrects the gyro estimate. Higher = faster correction, more accelerometer noise in output. |
+| `ki` | How aggressively persistent gyro bias is cancelled. Lower values are safer; set to `0` to disable. |
+
+Good defaults (`kp=2.0`, `ki=0.005`) work well for most MEMS IMUs right out of the box.
+
+### Summary
+
+| | Mahony | 1D Kalman |
+|---|---|---|
+| Dimensionality | Full 3D quaternion | Roll + pitch only |
+| Gimbal lock | No | Yes (at ±90°) |
+| Computation | Very low | Moderate–high |
+| Tuning parameters | 2 scalars | Noise matrices |
+| Yaw tracking | Drifts (needs mag) | Not tracked |
+
+For robotics applications where you need real-time full 3D orientation with minimal CPU overhead and easy tuning, Mahony is the practical choice.
+
+---
+
+## Module Details
+
+- **API**: `rdk:component:movement_sensor`
+- **Model**: `viam-labs:mahony-imu-filter:mahony`
+- **Supported outputs**: orientation, angular velocity, linear acceleration, compass heading
+
+---
+
+## Installation
+
+### 1. Clone the repository onto your robot's computer
+
+```bash
+git clone https://github.com/viam-labs/mahony-imu-filter.git
+cd mahony-imu-filter
+```
+
+### 2. Add the module to your machine on app.viam.com
+
+Navigate to your machine → **Config** tab → edit JSON. Add the following to the `modules` array:
+
+```json
+{
+  "type": "local",
+  "name": "mahony-imu-filter",
+  "executable_path": "/path/to/mahony-imu-filter/run.sh"
+}
+```
+
+Save the config. Viam will automatically run `setup.sh` to create a Python virtual environment and install dependencies the first time the module starts.
+
+---
+
+## Configuration
+
+### Required attributes
+
+| Attribute | Type | Description |
+|-----------|------|-------------|
+| `gyroscope` | string | Name of a `movement_sensor` component that provides `get_angular_velocity()` |
+| `accelerometer` | string | Name of a `movement_sensor` component that provides `get_linear_acceleration()` |
+
+> If your IMU is a single component that provides both (most are), set both attributes to the same component name.
+
+### Optional attributes
+
+| Attribute | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `kp` | float | `2.0` | Proportional gain |
+| `ki` | float | `0.005` | Integral gain |
+| `gyro_bias` | list[float] | `[0, 0, 0]` | Known gyroscope bias in rad/s to subtract before filtering |
+| `accel_bias` | list[float] | `[0, 0, 0]` | Known accelerometer bias in m/s² to subtract before filtering |
+
+### Example config with a real IMU
+
+```json
+{
+  "name": "imu",
+  "api": "rdk:component:movement_sensor",
+  "model": "your-imu-model-here",
+  "attributes": {}
+},
+{
+  "name": "mahony",
+  "api": "rdk:component:movement_sensor",
+  "model": "viam-labs:mahony-imu-filter:mahony",
+  "attributes": {
+    "gyroscope": "imu",
+    "accelerometer": "imu",
+    "kp": 2.0,
+    "ki": 0.005,
+    "gyro_bias": [0.0, 0.0, 0.0],
+    "accel_bias": [0.0, 0.0, 0.0]
+  },
+  "depends_on": ["imu"]
+}
+```
+
+### Example config with the built-in fake sensor (for testing)
+
+```json
+{
+  "name": "fake-imu",
+  "api": "rdk:component:movement_sensor",
+  "model": "rdk:builtin:fake",
+  "attributes": {}
+},
+{
+  "name": "mahony",
+  "api": "rdk:component:movement_sensor",
+  "model": "viam-labs:mahony-imu-filter:mahony",
+  "attributes": {
+    "gyroscope": "fake-imu",
+    "accelerometer": "fake-imu",
+    "kp": 2.0,
+    "ki": 0.005
+  },
+  "depends_on": ["fake-imu"]
+}
+```
+
+---
+
+## Reading Data with the Python SDK
+
+Install the SDK:
+
+```bash
+pip install viam-sdk
+```
+
+Connect and query the filter:
+
+```python
+import asyncio
+from viam.robot.client import RobotClient
+from viam.rpc.dial import Credentials, DialOptions
+from viam.components.movement_sensor import MovementSensor
+
+async def main():
+    async with await RobotClient.at_address(
+        "your-machine.viam.cloud",
+        RobotClient.Options(
+            dial_options=DialOptions(
+                credentials=Credentials(
+                    type="robot-location-secret",
+                    payload="YOUR_LOCATION_SECRET",
+                )
+            )
+        ),
+    ) as robot:
+        mahony = MovementSensor.from_robot(robot, "mahony")
+
+        # Full 3D orientation as axis-angle (degrees)
+        orientation = await mahony.get_orientation()
+        print(f"Orientation — axis: ({orientation.o_x:.3f}, {orientation.o_y:.3f}, {orientation.o_z:.3f}), theta: {orientation.theta:.2f}°")
+
+        # Bias-corrected angular velocity from gyroscope (rad/s)
+        ang_vel = await mahony.get_angular_velocity()
+        print(f"Angular velocity — x: {ang_vel.x:.4f}, y: {ang_vel.y:.4f}, z: {ang_vel.z:.4f} rad/s")
+
+        # Bias-corrected linear acceleration (m/s²)
+        lin_acc = await mahony.get_linear_acceleration()
+        print(f"Linear acceleration — x: {lin_acc.x:.4f}, y: {lin_acc.y:.4f}, z: {lin_acc.z:.4f} m/s²")
+
+        # Compass heading derived from yaw (degrees, 0–360)
+        heading = await mahony.get_compass_heading()
+        print(f"Compass heading: {heading:.2f}°")
+
+asyncio.run(main())
+```
+
+---
+
+## Local Development and Testing
+
+To run and test the module locally without connecting to app.viam.com:
+
+```bash
+# Install viam-server (if not already installed via viam-agent)
+export PATH=$PATH:/opt/viam/bin
+
+# Terminal 1 — start a local viam-server with the test config
+viam-server -config local_config.json
+
+# Terminal 2 — run the test polling script
+venv/bin/python test.py
+```
+
+The `local_config.json` uses the built-in `rdk:builtin:fake` movement sensor and polls the Mahony filter output at 10 Hz for 5 seconds, printing orientation, angular velocity, linear acceleration, and compass heading.
+
+---
+
+## Tuning Tips
+
+- **Filter slow to correct tilt?** Increase `kp`. Values between `1.0` and `10.0` are typical.
+- **Output is noisy / shaky?** Decrease `kp`. The filter is overcorrecting toward the accelerometer.
+- **Gyro drifting despite `ki`?** Measure your gyro's zero-rate output and populate `gyro_bias` with those values. This removes the offset before the filter runs and lets `ki` handle only residual drift.
+- **Yaw drifting?** This is expected without a magnetometer. Add a magnetometer-capable IMU and extend the filter with a `get_compass_heading()` correction to stabilize yaw.
+
+### Measuring gyro bias
+
+Leave your robot completely stationary for a few seconds and average the raw angular velocity readings. Those averages are your bias values:
+
+```python
+import asyncio
+from viam.robot.client import RobotClient
+from viam.rpc.dial import Credentials, DialOptions
+from viam.components.movement_sensor import MovementSensor
+
+async def measure_bias(samples=200):
+    async with await RobotClient.at_address(
+        "your-machine.viam.cloud",
+        RobotClient.Options(
+            dial_options=DialOptions(
+                credentials=Credentials(
+                    type="robot-location-secret",
+                    payload="YOUR_LOCATION_SECRET",
+                )
+            )
+        ),
+    ) as robot:
+        imu = MovementSensor.from_robot(robot, "imu")
+        readings = []
+        for _ in range(samples):
+            av = await imu.get_angular_velocity()
+            readings.append((av.x, av.y, av.z))
+            await asyncio.sleep(0.01)
+
+        bias = [sum(r[i] for r in readings) / len(readings) for i in range(3)]
+        print(f"gyro_bias: {bias}")
+
+asyncio.run(measure_bias())
+```
+
+Paste the printed values into your `gyro_bias` config attribute. Similarly, with the robot level and stationary, the accelerometer should read `[0, 0, 9.81]` — any deviation from that is your `accel_bias`.
+
+---
+
+## How Orientation Is Reported
+
+Viam represents orientation as an **axis-angle**: a unit vector `(o_x, o_y, o_z)` describing the rotation axis and a scalar `theta` in degrees describing how far the body has rotated around that axis from its starting position.
+
+When the filter starts, the quaternion is initialized to the identity rotation — no rotation at all. As the robot moves, `theta` grows and the axis vector tracks the dominant rotation direction. If you need roll, pitch, and yaw (Euler angles) you can derive them from the quaternion:
+
+```python
+import math
+
+def quaternion_to_euler(o_x, o_y, o_z, theta_deg):
+    """Convert Viam axis-angle orientation to roll, pitch, yaw in degrees."""
+    theta = math.radians(theta_deg)
+    half = theta / 2
+    s = math.sin(half)
+    q = (math.cos(half), o_x * s, o_y * s, o_z * s)  # w, x, y, z
+
+    roll  = math.degrees(math.atan2(2*(q[0]*q[1] + q[2]*q[3]),
+                                     1 - 2*(q[1]**2 + q[2]**2)))
+    pitch = math.degrees(math.asin( 2*(q[0]*q[2] - q[3]*q[1])))
+    yaw   = math.degrees(math.atan2(2*(q[0]*q[3] + q[1]*q[2]),
+                                     1 - 2*(q[2]**2 + q[3]**2)))
+    return roll, pitch, yaw
+```
