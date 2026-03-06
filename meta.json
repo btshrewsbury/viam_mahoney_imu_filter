@@ -1,0 +1,24 @@
+{
+  "module_id": "viam-labs:mahony-imu-filter",
+  "visibility": "public",
+  "url": "https://github.com/viam-labs/mahony-imu-filter",
+  "description": "Mahony AHRS filter that fuses gyroscope and accelerometer data into orientation estimates",
+  "models": [
+    {
+      "api": "rdk:component:movement_sensor",
+      "model": "viam-labs:mahony-imu-filter:mahony",
+      "description": "A movement sensor component that runs a Mahony complementary filter to produce orientation, angular velocity, and linear acceleration from raw IMU inputs."
+    }
+  ],
+  "build": {
+    "setup": "./setup.sh",
+    "build": "./build.sh",
+    "path": "dist/archive.tar.gz",
+    "arch": [
+      "linux/amd64",
+      "linux/arm64",
+      "darwin/arm64"
+    ]
+  },
+  "entrypoint": "./run.sh"
+}

@@ -1,0 +1,34 @@
+{
+  "network": {
+    "bind_address": "localhost:8080"
+  },
+  "components": [
+    {
+      "name": "fake-imu",
+      "api": "rdk:component:movement_sensor",
+      "model": "rdk:builtin:fake",
+      "attributes": {}
+    },
+    {
+      "name": "mahony",
+      "api": "rdk:component:movement_sensor",
+      "model": "viam-labs:mahony-imu-filter:mahony",
+      "attributes": {
+        "gyroscope": "fake-imu",
+        "accelerometer": "fake-imu",
+        "kp": 2.0,
+        "ki": 0.005,
+        "gyro_bias": [0.0, 0.0, 0.0],
+        "accel_bias": [0.0, 0.0, 0.0]
+      },
+      "depends_on": ["fake-imu"]
+    }
+  ],
+  "modules": [
+    {
+      "name": "mahony-imu-filter",
+      "executable_path": "/home/shrews/mahoney_imu_filter/run.sh",
+      "type": "local"
+    }
+  ]
+}
