@@ -4,6 +4,25 @@ A [Viam](https://www.viam.com) modular component that implements the **Mahony AH
 
 ---
 
+## Why Compute Orientation Yourself?
+
+Most IMUs expose two fundamental measurements: **angular velocity** from the gyroscope and **linear acceleration** from the accelerometer. What robots typically need, however, is **orientation** — the roll, pitch, and yaw of the body in space. Some IMUs compute and output orientation directly using onboard firmware, but there are several situations where relying on that built-in estimate is not ideal.
+
+First, not all IMUs provide an orientation output at all. Many lower-cost or raw sensor modules expose only the gyroscope and accelerometer registers, leaving the fusion step entirely to the user.
+
+Second, IMUs that do provide orientation often fuse a third signal — the **magnetometer** — to stabilize yaw. In robotics this is frequently a liability rather than a benefit. Motors, power cables, battery packs, and steel frame members all generate magnetic fields that corrupt the magnetometer reading and cause the orientation estimate to drift or spin unexpectedly. Decoupling the magnetometer from the orientation calculation — and accepting that yaw will drift slowly over time — is often the correct engineering trade-off for indoor robots where absolute heading is less important than stable, smooth attitude control.
+
+Third, even when the onboard firmware works well, its internal filter may not be configurable to suit your application. Fixed cutoff frequencies, undocumented smoothing, or filtering time constants tuned for a different use case can make it difficult to achieve the response you need.
+
+Computing orientation yourself with this module gives you **full control**. The Mahony filter has two explicit, physically meaningful gain parameters that controls engineers can tune directly — proportional gain `kp` governs how aggressively the accelerometer corrects gyroscope drift, and integral gain `ki` governs how quickly persistent bias is removed. These behave predictably and can be adjusted by anyone familiar with PI controller tuning, without needing to reason about noise covariance matrices or stochastic estimation theory. Compared to a Kalman filter — which requires specifying process and measurement noise statistics that may be difficult to measure — Mahony's gains are more accessible and faster to iterate on in practice.
+
+For further reading on the tradeoffs between these approaches, see:
+- [Hackster.io — Quadcopter: Contrast of Kalman Filter with Mahony Filter](https://www.hackster.io/wzh_hackster/quadcopter-contrast-of-kalman-filter-with-mahony-filter-53aa95)
+- [OlliW's Bastelseiten — IMU Data Fusing: Complementary, Kalman, and Mahony Filter](https://www.olliw.eu/2013/imu-data-fusing/)
+- [GitHub — OpenIMUFilter: runnable demo comparing all three filters](https://github.com/hustcalm/OpenIMUFilter)
+
+---
+
 ## What Is a Mahony Filter?
 
 An Inertial Measurement Unit (IMU) provides two complementary but individually imperfect signals:
