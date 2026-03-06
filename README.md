@@ -65,6 +65,17 @@ Good defaults (`kp=2.0`, `ki=0.005`) work well for most MEMS IMUs right out of t
 
 For robotics applications where you need real-time full 3D orientation with minimal CPU overhead and easy tuning, Mahony is the practical choice.
 
+### When a Kalman filter is the better choice
+
+Mahony is the right default for most robotics orientation problems, but a Kalman filter earns its place in certain situations:
+
+- **Sensor fusion with unequal noise characteristics** — If your gyroscope and accelerometer have well-characterised, measurable noise (from a datasheet or calibration rig), a Kalman filter can use those exact noise covariances to weight the two signals optimally. Mahony's gains are effective but heuristic.
+- **State estimation beyond orientation** — A Kalman filter naturally extends to jointly estimate position, velocity, and orientation in a single state vector. If you are doing full dead-reckoning navigation and already have a Kalman framework in place, adding orientation to it is straightforward.
+- **Post-processing offline data** — A Kalman smoother (RTS smoother) can run backwards over a recorded dataset to produce estimates that are optimal given all past *and future* measurements. This is invaluable for trajectory reconstruction in research or mapping pipelines where latency is not a concern.
+- **Formal uncertainty bounds** — The Kalman covariance matrix gives you a statistically grounded estimate of how uncertain your orientation estimate is at every timestep. If your downstream system needs to reason about uncertainty (e.g. a probabilistic planner or a safety monitor), that output is directly useful.
+
+For live, low-latency robotics with a standard MEMS IMU and no need for formal uncertainty propagation, Mahony remains the simpler and faster option.
+
 ---
 
 ## Module Details
