@@ -24,17 +24,44 @@ _DEFAULT_KI = 0.005  # integral gain
 
 
 class MahonyFilter(MovementSensor):
-    """Movement sensor that fuses gyroscope and accelerometer data using the Mahony AHRS filter.
+    """Viam movement sensor that estimates 3D orientation using the Mahony AHRS filter.
 
-    Required config attributes:
-      gyroscope    (str): name of a movement sensor component that provides angular velocity
-      accelerometer (str): name of a movement sensor component that provides linear acceleration
+    The Mahony filter is a complementary filter that fuses gyroscope angular velocity
+    (rad/s) and accelerometer linear acceleration (m/s²) into a quaternion orientation
+    estimate. It uses a proportional-integral (PI) feedback loop to correct gyroscope
+    drift using the accelerometer's gravity reference vector.
 
-    Optional config attributes:
-      kp           (float): proportional gain            (default: 2.0)
-      ki           (float): integral gain                (default: 0.005)
-      gyro_bias    (list):  [x, y, z] bias in rad/s     (default: [0, 0, 0])
-      accel_bias   (list):  [x, y, z] bias in m/s²      (default: [0, 0, 0])
+    The filter is computationally lightweight — it requires only vector arithmetic and
+    quaternion integration with no matrix inversions — making it suitable for real-time
+    use on embedded hardware such as a Raspberry Pi.
+
+    Orientation is reported as a Viam axis-angle (o_x, o_y, o_z, theta_deg).
+    Angular velocity and linear acceleration are returned with configured biases removed.
+    Compass heading is derived from the yaw component of the quaternion and will drift
+    over time without a magnetometer correction.
+
+    Viam config attributes:
+        gyroscope (str):
+            Name of the movement_sensor component that supplies get_angular_velocity().
+            Required.
+        accelerometer (str):
+            Name of the movement_sensor component that supplies get_linear_acceleration().
+            Required. May be the same component as gyroscope.
+        kp (float):
+            Proportional gain. Controls how aggressively the accelerometer corrects the
+            gyroscope estimate. Higher values give faster tilt correction but pass more
+            accelerometer noise into the orientation output. Default: 2.0.
+        ki (float):
+            Integral gain. Controls how quickly persistent gyroscope bias is removed.
+            Set to 0 to disable integral feedback entirely. Default: 0.005.
+        gyro_bias (list[float]):
+            Known zero-rate gyroscope offset [x, y, z] in rad/s, subtracted from each
+            gyroscope reading before the filter update. Measure by averaging readings
+            while stationary. Default: [0, 0, 0].
+        accel_bias (list[float]):
+            Known accelerometer offset [x, y, z] in m/s², subtracted from each reading
+            before the filter update. With the sensor level and stationary the corrected
+            reading should be [0, 0, 9.81]. Default: [0, 0, 0].
     """
 
     MODEL: ClassVar[Model] = Model(ModelFamily("viam-labs", "mahony-imu-filter"), "mahony")
@@ -63,12 +90,26 @@ class MahonyFilter(MovementSensor):
 
     @classmethod
     def new(cls, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> Self:
+        """Construct and configure a MahonyFilter instance.
+
+        Called by viam-server when the component is first created or after a config change
+        that requires a full rebuild. Delegates to reconfigure() for all setup.
+        """
         sensor = cls(config.name)
         sensor.reconfigure(config, dependencies)
         return sensor
 
     @classmethod
     def validate_config(cls, config: ComponentConfig) -> Tuple[Sequence[str], Sequence[str]]:
+        """Validate the component config and return required dependency names.
+
+        Returns:
+            A tuple of (dependencies, errors). Dependencies are the component names
+            that must be resolved before new() is called.
+
+        Raises:
+            ValueError: if 'gyroscope' or 'accelerometer' attributes are missing.
+        """
         fields = config.attributes.fields
         required = ["gyroscope", "accelerometer"]
         for key in required:
@@ -78,6 +119,12 @@ class MahonyFilter(MovementSensor):
         return deps, []
 
     def reconfigure(self, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]):
+        """Apply a new configuration to a running component.
+
+        Resolves the gyroscope and accelerometer dependencies by name, reads gain and
+        bias values from config attributes, and resets the filter state so the new
+        parameters take effect immediately from a clean quaternion identity.
+        """
         fields = config.attributes.fields
 
         gyro_name = fields["gyroscope"].string_value
@@ -115,7 +162,23 @@ class MahonyFilter(MovementSensor):
 
     def _mahony_update(self, gx: float, gy: float, gz: float,
                        ax: float, ay: float, az: float, dt: float) -> None:
-        """Run one Mahony AHRS update step, updating self._q in place."""
+        """Run one Mahony AHRS update step, mutating self._q in place.
+
+        Algorithm (Mahony et al., 2008):
+          1. Normalise the accelerometer vector to isolate the gravity direction.
+          2. Compute the estimated gravity direction from the current quaternion.
+          3. Take the cross product of estimated vs measured gravity to get the
+             orientation error vector.
+          4. Feed the error through PI feedback to correct the gyroscope rates.
+          5. Integrate the corrected rates to advance the quaternion by dt seconds.
+          6. Re-normalise the quaternion to prevent numerical drift.
+
+        Args:
+            gx, gy, gz: Bias-corrected gyroscope rates in rad/s.
+            ax, ay, az: Bias-corrected accelerometer readings in m/s².
+                        The magnitude is normalised internally so only direction matters.
+            dt:         Time step in seconds since the last update.
+        """
         norm = math.sqrt(ax * ax + ay * ay + az * az)
         if norm == 0.0:
             LOGGER.warning("Accelerometer magnitude is zero; skipping update step")
@@ -166,7 +229,14 @@ class MahonyFilter(MovementSensor):
         self._q = [v / norm for v in new_q]
 
     async def _ensure_updated(self) -> None:
-        """Fetch sensors and run the filter update, unless data is fresh enough."""
+        """Fetch sensor readings and advance the filter, unless the cache is still fresh.
+
+        Multiple public API methods (get_orientation, get_angular_velocity, etc.) may be
+        called in rapid succession within a single control loop tick. Without caching,
+        each call would fetch new sensor readings and run an independent filter step,
+        producing inconsistent results from slightly different timestamps. This method
+        skips the update if the last one ran within _CACHE_TTL seconds.
+        """
         now = time.monotonic()
         if self._last_update is not None and (now - self._last_update) < _CACHE_TTL:
             return
@@ -189,7 +259,16 @@ class MahonyFilter(MovementSensor):
                             self._ax, self._ay, self._az, dt)
 
     def _quaternion_to_axis_angle(self) -> Tuple[float, float, float, float]:
-        """Convert quaternion to Viam axis-angle orientation (ox, oy, oz, theta_deg)."""
+        """Convert the current quaternion to a Viam axis-angle orientation.
+
+        Viam represents orientation as a unit rotation axis (o_x, o_y, o_z) and a
+        rotation angle theta in degrees. When the quaternion is the identity (no
+        rotation), sin(half_angle) approaches zero and the axis is undefined; in that
+        case the axis defaults to (0, 0, 1).
+
+        Returns:
+            (ox, oy, oz, theta_deg): unit axis vector and rotation angle in degrees.
+        """
         q0, q1, q2, q3 = self._q
         # Clamp for numerical safety
         half_angle = math.acos(max(-1.0, min(1.0, q0)))
@@ -210,6 +289,12 @@ class MahonyFilter(MovementSensor):
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> Orientation:
+        """Return the current filtered orientation as a Viam axis-angle.
+
+        The orientation is relative to the identity pose at the time the filter was
+        last reset (on startup or reconfigure). Repeated calls within _CACHE_TTL share
+        the same filter state.
+        """
         await self._ensure_updated()
         ox, oy, oz, theta = self._quaternion_to_axis_angle()
         return Orientation(o_x=ox, o_y=oy, o_z=oz, theta=theta)
@@ -218,6 +303,7 @@ class MahonyFilter(MovementSensor):
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> Vector3:
+        """Return the most recent bias-corrected gyroscope reading in rad/s."""
         await self._ensure_updated()
         return Vector3(x=self._gx, y=self._gy, z=self._gz)
 
@@ -225,6 +311,7 @@ class MahonyFilter(MovementSensor):
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> Vector3:
+        """Return the most recent bias-corrected accelerometer reading in m/s²."""
         await self._ensure_updated()
         return Vector3(x=self._ax, y=self._ay, z=self._az)
 
@@ -232,12 +319,18 @@ class MahonyFilter(MovementSensor):
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> Vector3:
+        """Not supported — returns zero. The Mahony filter does not integrate velocity."""
         return Vector3(x=0.0, y=0.0, z=0.0)
 
     async def get_compass_heading(
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> float:
+        """Return the yaw angle as a compass bearing in degrees [0, 360).
+
+        Derived from the quaternion's yaw component. Without a magnetometer this value
+        will drift over time as gyroscope bias accumulates in the yaw axis.
+        """
         await self._ensure_updated()
         q0, q1, q2, q3 = self._q
         yaw = math.atan2(2.0 * (q0 * q3 + q1 * q2),
@@ -248,12 +341,14 @@ class MahonyFilter(MovementSensor):
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> Tuple[GeoPoint, float]:
+        """Not supported — returns a zero position. The filter does not track location."""
         return GeoPoint(latitude=0.0, longitude=0.0), 0.0
 
     async def get_properties(
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> MovementSensor.Properties:
+        """Declare which MovementSensor capabilities this component supports."""
         return MovementSensor.Properties(
             linear_velocity_supported=False,
             angular_velocity_supported=True,
@@ -267,6 +362,11 @@ class MahonyFilter(MovementSensor):
         self, *, extra: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None, **kwargs
     ) -> GetAccuracyResponse:
+        """Return an empty accuracy response.
+
+        HDOP, VDOP, and fix quality are GPS-specific fields that do not apply to an
+        IMU orientation filter and will show as NaN in the Viam Control tab.
+        """
         return GetAccuracyResponse()
 
 
