@@ -4,6 +4,41 @@ A [Viam](https://www.viam.com) modular component that implements the **Mahony AH
 
 ---
 
+## Table of Contents
+
+- [Don't IMUs typically compute orientation?](#dont-imus-typically-compute-orientation)
+- [What Is a Mahony Filter?](#what-is-a-mahony-filter)
+- [Mahony vs. Kalman Filter](#mahony-vs-kalman-filter)
+- [Requirements](#requirements)
+- [Module Details](#module-details)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Reading Data with the Python SDK](#reading-data-with-the-python-sdk)
+- [Local Development and Testing](#local-development-and-testing)
+- [Tuning Tips](#tuning-tips)
+- [How Orientation Is Reported](#how-orientation-is-reported)
+
+---
+
+## Requirements
+
+- **Python** 3.8 or later
+- **pip** and **virtualenv** (or `python3-venv`) — the `setup.sh` script will attempt to install `python3-venv` automatically on Debian/Ubuntu if missing
+- **viam-server** 0.1 or later, installed via [viam-agent](https://docs.viam.com/manage/fleet/provision/setup/) or directly from the [Viam downloads page](https://docs.viam.com/get-started/installation/)
+- A [Viam account](https://app.viam.com) with a configured machine
+- A movement sensor component providing **angular velocity** and **linear acceleration** (any IMU supported by Viam, or the built-in `rdk:builtin:fake` sensor for testing)
+
+The Python dependencies are installed automatically into a local virtual environment (`venv/`) the first time `run.sh` is executed — no manual `pip install` is needed for deployment.
+
+For local development and running `test.py` directly, install dependencies manually:
+
+```bash
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+```
+
+---
+
 ## Don't IMUs typically compute orientation?
 
 IMUs expose raw **angular velocity** (gyroscope) and **linear acceleration** (accelerometer). We typically also need **orientation** — roll, pitch, and yaw. Some IMUs compute this onboard, but three common problems push engineers to take control of the calculation themselves:
