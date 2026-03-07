@@ -9,33 +9,14 @@ A [Viam](https://www.viam.com) modular component that implements the **Mahony AH
 - [Don't IMUs typically compute orientation?](#dont-imus-typically-compute-orientation)
 - [What Is a Mahony Filter?](#what-is-a-mahony-filter)
 - [Mahony vs. Kalman Filter](#mahony-vs-kalman-filter)
-- [Requirements](#requirements)
 - [Module Details](#module-details)
+- [Requirements](#requirements)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Reading Data with the Python SDK](#reading-data-with-the-python-sdk)
 - [Local Development and Testing](#local-development-and-testing)
 - [Tuning Tips](#tuning-tips)
 - [How Orientation Is Reported](#how-orientation-is-reported)
-
----
-
-## Requirements
-
-- **Python** 3.8 or later
-- **pip** and **virtualenv** (or `python3-venv`) — the `setup.sh` script will attempt to install `python3-venv` automatically on Debian/Ubuntu if missing
-- **viam-server** 0.1 or later, installed via [viam-agent](https://docs.viam.com/manage/fleet/provision/setup/) or directly from the [Viam downloads page](https://docs.viam.com/get-started/installation/)
-- A [Viam account](https://app.viam.com) with a configured machine
-- A movement sensor component providing **angular velocity** and **linear acceleration** (any IMU supported by Viam, or the built-in `rdk:builtin:fake` sensor for testing)
-
-The Python dependencies are installed automatically into a local virtual environment (`venv/`) the first time `run.sh` is executed — no manual `pip install` is needed for deployment.
-
-For local development and running `test.py` directly, install dependencies manually:
-
-```bash
-python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-```
 
 ---
 
@@ -133,6 +114,25 @@ Mahony is the right default for most robotics orientation problems, but a Kalman
 - **API**: `rdk:component:movement_sensor`
 - **Model**: `viam-labs:mahony-imu-filter:mahony`
 - **Supported outputs**: orientation, angular velocity, linear acceleration, compass heading
+
+---
+
+## Requirements
+
+- **Python** 3.8 or later
+- **pip** and **virtualenv** (or `python3-venv`) — the `setup.sh` script will attempt to install `python3-venv` automatically on Debian/Ubuntu if missing
+- **viam-server** 0.1 or later, installed via [viam-agent](https://docs.viam.com/manage/fleet/provision/setup/) or directly from the [Viam downloads page](https://docs.viam.com/get-started/installation/)
+- A [Viam account](https://app.viam.com) with a configured machine
+- A movement sensor component providing **angular velocity** and **linear acceleration** (any IMU supported by Viam, or the built-in `rdk:builtin:fake` sensor for testing)
+
+The Python dependencies are installed automatically into a local virtual environment (`venv/`) the first time `run.sh` is executed — no manual `pip install` is needed for deployment.
+
+For local development and running `test.py` directly, install dependencies manually:
+
+```bash
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+```
 
 ---
 
