@@ -17,6 +17,8 @@ A [Viam](https://www.viam.com) modular component that implements the **Mahony AH
 - [Local Development and Testing](#local-development-and-testing)
 - [Tuning Tips](#tuning-tips)
 - [How Orientation Is Reported](#how-orientation-is-reported)
+- [Testing](#testing)
+- [Next Steps](#next-steps)
 
 ---
 
@@ -376,6 +378,37 @@ Paste the printed values into your `gyro_bias` config attribute. Similarly, with
 
 ---
 
+## Testing
+
+The module includes a suite of 23 unit tests covering the filter mathematics, axis-angle conversion, bias correction, and the async public API. Tests run entirely offline — no viam-server or physical hardware required.
+
+### Run the tests
+
+```bash
+# From the repo root, with the virtual environment active
+venv/bin/python -m pytest tests/ -v
+```
+
+### Test coverage
+
+| Test class | What is verified |
+|---|---|
+| `TestMahonyUpdateIdentity` | Quaternion stays at identity with gravity pointing down; unit norm is preserved after many iterations |
+| `TestMahonyUpdateZeroAccel` | Zero accelerometer magnitude skips the update without modifying state |
+| `TestMahonyConvergesToLevel` | Filter converges from a 45° tilted initial condition back to level orientation |
+| `TestMahonyGyroIntegration` | Pure gyro rotation (no accel correction) accumulates to the expected angle |
+| `TestMahonyIntegralFeedback` | `ki` accumulates the error integral; roll drift from an X-axis bias is reduced; integral stays zero when `ki=0` |
+| `TestQuaternionToAxisAngle` | Identity maps to zero theta; 90° Z rotation produces correct axis and angle; axis vector is always unit length |
+| `TestCompassHeading` | Identity heading is 0°; heading is always within `[0°, 360°)` |
+| `TestBiasCorrection` | Gyro and accelerometer biases are correctly subtracted from raw readings |
+| `TestAsyncAPI` | All public methods return correct types via mock sensors; cache TTL prevents double sensor fetch; bias subtraction flows through to output |
+
+### Adding tests
+
+New tests should be added to `tests/test_mahony_filter.py`. The `make_filter()` and `mock_sensor()` helpers in that file make it straightforward to construct isolated filter instances and inject controlled sensor readings without any Viam infrastructure.
+
+---
+
 ## How Orientation Is Reported
 
 Viam represents orientation as an **axis-angle**: a unit vector `(o_x, o_y, o_z)` describing the rotation axis and a scalar `theta` in degrees describing how far the body has rotated around that axis from its starting position.
@@ -399,3 +432,21 @@ def quaternion_to_euler(o_x, o_y, o_z, theta_deg):
                                      1 - 2*(q[2]**2 + q[3]**2)))
     return roll, pitch, yaw
 ```
+
+---
+
+## Next Steps
+
+### Linear velocity estimation
+
+The current module returns zero for `get_linear_velocity()` — the Mahony filter produces orientation only. Estimating linear velocity from an IMU requires integrating the linear acceleration, and any small accelerometer bias or noise accumulates. This is known as **integration drift** and makes open-loop dead-reckoning from a standalone IMU challenging. This module does not address linear velocity, but given how important that estimation is, that would be a great focus area.
+
+There are several practical approaches to adding linear velocity support:
+
+- **Fuse with wheel odometry** — if your robot has encoders, combine the encoder-derived velocity with the IMU orientation to get a body-frame velocity estimate. The IMU fills in high-frequency dynamics between encoder ticks; the encoders prevent the long-term drift that integration alone would cause.
+
+- **Fuse with GPS or a positioning system** — a GPS fix provides an absolute velocity reference that can be combined with the IMU using an extended Kalman filter. 
+
+- **Use a zero-velocity update (ZUPT)** — detect when the robot is stationary (accelerometer magnitude ≈ 9.81 m/s², gyroscope magnitude ≈ 0) and reset the integrated velocity to zero at those moments. This significantly reduces drift for robots that stop periodically.
+
+Adding any of these approaches would require extending the filter state, adding new dependency components (encoders, GPS), and enabling `linear_velocity_supported` in `get_properties()`.
