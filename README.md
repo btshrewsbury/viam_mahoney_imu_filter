@@ -1,4 +1,4 @@
-# Mahony IMU Filter — Viam Movement Sensor Module
+# VIAM Mahony IMU Filter
 
 A [Viam](https://www.viam.com) modular component that implements the **Mahony AHRS filter** to fuse raw gyroscope and accelerometer data into stable orientation estimates. It exposes the result as a standard `movement_sensor` component.
 
