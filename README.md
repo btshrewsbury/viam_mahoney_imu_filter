@@ -1,20 +1,18 @@
 # Mahony IMU Filter — Viam Movement Sensor Module
 
-A [Viam](https://www.viam.com) modular component that implements the **Mahony AHRS filter** to fuse raw gyroscope and accelerometer data into stable orientation estimates. It exposes the result as a standard `movement_sensor` component, making it a drop-in addition to any Viam-powered robot.
+A [Viam](https://www.viam.com) modular component that implements the **Mahony AHRS filter** to fuse raw gyroscope and accelerometer data into stable orientation estimates. It exposes the result as a standard `movement_sensor` component.
 
 ---
 
-## Why Compute Orientation Yourself?
+## Don't IMUs typically compute orientation?
 
-Most IMUs expose two fundamental measurements: **angular velocity** from the gyroscope and **linear acceleration** from the accelerometer. What robots typically need, however, is **orientation** — the roll, pitch, and yaw of the body in space. Some IMUs compute and output orientation directly using onboard firmware, but there are several situations where relying on that built-in estimate is not ideal.
+IMUs expose raw **angular velocity** (gyroscope) and **linear acceleration** (accelerometer). We typically also need **orientation** — roll, pitch, and yaw. Some IMUs compute this onboard, but three common problems push engineers to take control of the calculation themselves:
 
-First, not all IMUs provide an orientation output at all. Many lower-cost or raw sensor modules expose only the gyroscope and accelerometer registers, leaving the fusion step entirely to the user.
+- **No onboard orientation** — some modules expose only raw registers, leaving fusion to the user.
+- **Magnetometer interference** — IMUs that do output orientation typically fuse a magnetometer to stabilize yaw. In robotics, motors and power electronics can generate magnetic fields that corrupt this signal. Decoupling the magnetometer and accepting slow yaw drift is often a good trade-off.
+- **Non-configurable filtering** — onboard firmware either has fixed or unwanted parameters that may not suit your application.
 
-Second, IMUs that do provide orientation often fuse a third signal — the **magnetometer** — to stabilize yaw. In robotics this is frequently a liability rather than a benefit. Motors, power cables, battery packs, and steel frame members all generate magnetic fields that corrupt the magnetometer reading and cause the orientation estimate to drift or spin unexpectedly. Decoupling the magnetometer from the orientation calculation — and accepting that yaw will drift slowly over time — is often the correct engineering trade-off for indoor robots where absolute heading is less important than stable, smooth attitude control.
-
-Third, even when the onboard firmware works well, its internal filter may not be configurable to suit your application. Fixed cutoff frequencies, undocumented smoothing, or filtering time constants tuned for a different use case can make it difficult to achieve the response you need.
-
-Computing orientation yourself with this module gives you **full control**. The Mahony filter has two explicit, physically meaningful gain parameters that controls engineers can tune directly — proportional gain `kp` governs how aggressively the accelerometer corrects gyroscope drift, and integral gain `ki` governs how quickly persistent bias is removed. These behave predictably and can be adjusted by anyone familiar with PI controller tuning, without needing to reason about noise covariance matrices or stochastic estimation theory. Compared to a Kalman filter — which requires specifying process and measurement noise statistics that may be difficult to measure — Mahony's gains are more accessible and faster to iterate on in practice.
+This module gives you control via two tunable gains (`kp`, `ki`) that behave like a standard PI controller — familiar to controls engineers and fast to iterate on, without needing to reason about noise covariance matrices as with a Kalman filter.
 
 For further reading on the tradeoffs between these approaches, see:
 - [Hackster.io — Quadcopter: Contrast of Kalman Filter with Mahony Filter](https://www.hackster.io/wzh_hackster/quadcopter-contrast-of-kalman-filter-with-mahony-filter-53aa95)
@@ -45,11 +43,11 @@ The result is a smooth, drift-corrected orientation that updates in real time wi
 
 ## Mahony vs. Kalman Filter
 
-A Kalman filter is often the first approach people reach for in sensor fusion problems. For an IMU it works, but carries significant trade-offs compared to Mahony.
+A Kalman filter is often the first approach people reach for in sensor fusion problems. For an IMU it works, but carries some trade-offs compared to Mahony.
 
 ### Dimensionality
 
-A typical Kalman-based IMU filter (like the one in [rocheparadox/Kalman-Filter-Python-for-mpu6050](https://github.com/rocheparadox/Kalman-Filter-Python-for-mpu6050)) runs **two independent 1D filters** — one for roll, one for pitch. Yaw is simply not estimated because there is no absolute yaw reference without a magnetometer. This works for some applications but means the filter cannot produce a full 3D orientation.
+For some Kalman-based IMU filters (like the one in [rocheparadox/Kalman-Filter-Python-for-mpu6050](https://github.com/rocheparadox/Kalman-Filter-Python-for-mpu6050)) runs **two independent 1D filters** — one for roll, one for pitch. Yaw is often not estimated because there is no absolute yaw reference without a magnetometer. This works for some applications but means the filter cannot produce a full 3D orientation.
 
 The Mahony filter operates on a **quaternion in full 3D space**. Roll, pitch, and yaw are all tracked simultaneously in a single unified state. Yaw will still drift over time without a magnetometer, but the orientation estimate is internally consistent and handles any attitude — including situations that would cause gimbal lock in a two-axis Euler approach.
 
@@ -57,20 +55,20 @@ The Mahony filter operates on a **quaternion in full 3D space**. Roll, pitch, an
 
 A Kalman filter maintains a covariance matrix and computes a Kalman gain at every step. For a full 3D orientation Kalman filter this involves repeated matrix multiplications and inversions — expensive operations on small embedded processors or when running many sensors simultaneously.
 
-The Mahony filter uses only **vector cross products, dot products, and quaternion multiplication** — all simple arithmetic. It runs comfortably at hundreds of Hz on a Raspberry Pi alongside other robot workloads.
+The Mahony filter uses **vector cross products, dot products, and quaternion multiplication** — all "simple" arithmetic. It runs comfortably at hundreds of Hz on a Raspberry Pi alongside other robot workloads.
 
 ### Tuning
 
-A Kalman filter requires you to specify process noise covariance (`Q`) and measurement noise covariance (`R`) matrices. These values are difficult to determine from first principles and often require careful empirical measurement of your specific sensor's noise characteristics.
+A Kalman filter requires you to specify process noise covariance (`Q`) and measurement noise covariance (`R`) matrices. These values can be difficult to determine, and can be easier with some empirical measurement of your specific sensor's noise characteristics.
 
-Mahony has just two scalar gains:
+Mahony has two scalar gains:
 
 | Parameter | Effect |
 |-----------|--------|
 | `kp` | How aggressively the accelerometer corrects the gyro estimate. Higher = faster correction, more accelerometer noise in output. |
 | `ki` | How aggressively persistent gyro bias is cancelled. Lower values are safer; set to `0` to disable. |
 
-Good defaults (`kp=2.0`, `ki=0.005`) work well for most MEMS IMUs right out of the box.
+Good defaults (`kp=2.0`, `ki=0.005`) work well for many MEMS IMUs right out of the box.
 
 ### Summary
 
@@ -82,7 +80,7 @@ Good defaults (`kp=2.0`, `ki=0.005`) work well for most MEMS IMUs right out of t
 | Tuning parameters | 2 scalars | Noise matrices |
 | Yaw tracking | Drifts (needs mag) | Not tracked |
 
-For robotics applications where you need real-time full 3D orientation with minimal CPU overhead and easy tuning, Mahony is the practical choice.
+For robotics applications where you need real-time full 3D orientation with minimal CPU overhead and easy tuning, Mahony can be a practical choice.
 
 ### When a Kalman filter is the better choice
 
@@ -92,8 +90,6 @@ Mahony is the right default for most robotics orientation problems, but a Kalman
 - **State estimation beyond orientation** — A Kalman filter naturally extends to jointly estimate position, velocity, and orientation in a single state vector. If you are doing full dead-reckoning navigation and already have a Kalman framework in place, adding orientation to it is straightforward.
 - **Post-processing offline data** — A Kalman smoother (RTS smoother) can run backwards over a recorded dataset to produce estimates that are optimal given all past *and future* measurements. This is invaluable for trajectory reconstruction in research or mapping pipelines where latency is not a concern.
 - **Formal uncertainty bounds** — The Kalman covariance matrix gives you a statistically grounded estimate of how uncertain your orientation estimate is at every timestep. If your downstream system needs to reason about uncertainty (e.g. a probabilistic planner or a safety monitor), that output is directly useful.
-
-For live, low-latency robotics with a standard MEMS IMU and no need for formal uncertainty propagation, Mahony remains the simpler and faster option.
 
 ---
 
