@@ -177,26 +177,55 @@ Save the config. Viam will automatically run `setup.sh` to create a Python virtu
 
 ### Example config with the built-in fake sensor (for testing)
 
+This is a complete working config you can paste directly into the JSON editor on app.viam.com to verify the module is running before connecting real hardware. It uses Viam's built-in `rdk:builtin:fake` movement sensor as a stand-in IMU. Note the slightly lower gains (`kp: 1`, `ki: 0.002`) which work well with the fake sensor's output.
+
 ```json
 {
-  "name": "fake-imu",
-  "api": "rdk:component:movement_sensor",
-  "model": "rdk:builtin:fake",
-  "attributes": {}
-},
-{
-  "name": "mahony",
-  "api": "rdk:component:movement_sensor",
-  "model": "viam-labs:mahony-imu-filter:mahony",
-  "attributes": {
-    "gyroscope": "fake-imu",
-    "accelerometer": "fake-imu",
-    "kp": 2.0,
-    "ki": 0.005
-  },
-  "depends_on": ["fake-imu"]
+  "components": [
+    {
+      "name": "fake-imu",
+      "api": "rdk:component:movement_sensor",
+      "model": "rdk:builtin:fake",
+      "attributes": {}
+    },
+    {
+      "name": "mahony",
+      "namespace": "rdk",
+      "type": "movement_sensor",
+      "model": "viam-labs:mahony-imu-filter:mahony",
+      "attributes": {
+        "gyro_bias": [0, 0, 0],
+        "accel_bias": [0, 0, 0],
+        "gyroscope": "fake-imu",
+        "accelerometer": "fake-imu",
+        "kp": 1,
+        "ki": 0.002
+      },
+      "depends_on": ["fake-imu"]
+    }
+  ],
+  "modules": [
+    {
+      "type": "local",
+      "name": "mahony-imu-filter",
+      "executable_path": "/path/to/mahony-imu-filter/run.sh"
+    }
+  ]
 }
 ```
+
+> **⚠️ Update the executable path before saving.**
+> Replace `/path/to/mahony-imu-filter/run.sh` with the absolute path to `run.sh` on your machine, for example:
+> ```
+> /home/youruser/mahony-imu-filter/run.sh
+> ```
+> The module will fail to start silently if this path is wrong.
+
+Once the config is saved and the module has started, navigate to the **Control** tab on app.viam.com and select the `mahony` component. You should see all outputs updating in real time:
+
+![Viam Control tab showing the Mahony filter running with orientation, angular velocity, linear acceleration, and compass heading outputs](docs/control_tab.png)
+
+The component status will show **Ready** in green when the filter is running correctly. `GetOrientation` reports the axis-angle rotation, `GetAngularVelocity` and `GetLinearAcceleration` show the bias-corrected sensor values, and `GetCompassHeading` gives the yaw as a compass bearing. The HDOP/VDOP fields under `GetAccuracy` will show NaN — this is expected, as those are GPS-specific fields that do not apply to an IMU filter.
 
 ---
 
