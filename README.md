@@ -254,6 +254,8 @@ This is a complete working config you can paste directly into the JSON editor on
 > ```
 > The module will fail to start silently if this path is wrong.
 
+## Checking the configuration in VIAM
+
 Once the config is saved and the module has started, navigate to the **Control** tab on app.viam.com and select the `mahony` component. You should see all outputs updating in real time:
 
 ![Viam Control tab showing the Mahony filter running with orientation, angular velocity, linear acceleration, and compass heading outputs](docs/control_tab.png)
