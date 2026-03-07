@@ -1,6 +1,6 @@
 # VIAM Mahony IMU Filter
 
-A [Viam](https://www.viam.com) modular component that implements the **Mahony AHRS filter** to fuse raw gyroscope and accelerometer data into stable orientation estimates. It exposes the result as a standard `movement_sensor` component.
+A [Viam](https://www.viam.com) modular component that implements the **Mahony AHRS filter** to fuse raw gyroscope and accelerometer data into stable orientation estimates. It exposes the result as a standard `movement_sensor` component. This filter calculates orientation using accelerometer and gryoscopic data and provides yaml configurations for the bias values and gains.   
 
 ---
 
@@ -24,7 +24,7 @@ A [Viam](https://www.viam.com) modular component that implements the **Mahony AH
 
 ## Don't IMUs typically compute orientation?
 
-IMUs expose raw **angular velocity** (gyroscope) and **linear acceleration** (accelerometer). We typically also need **orientation** — roll, pitch, and yaw. Some IMUs compute this onboard, but three common problems push engineers to take control of the calculation themselves:
+Not always! Some cheap IMUs and many high quality IMUs, like the [STIM318 IMU from Safran](https://safran-navigation-timing.com/product/stim318-inertial-measurement-unit-imu/), do not provide orientation outputs.  IMUs expose raw **angular velocity** (gyroscope), **linear acceleration** (accelerometer), and often a **heading** (magnetometer) . We typically also need **orientation** — roll, pitch, and yaw. Some IMUs compute this onboard, but three common problems push engineers to take control of the calculation themselves:
 
 - **No onboard orientation** — some modules expose only raw registers, leaving fusion to the user.
 - **Magnetometer interference** — IMUs that do output orientation typically fuse a magnetometer to stabilize yaw. In robotics, motors and power electronics can generate magnetic fields that corrupt this signal. Decoupling the magnetometer and accepting slow yaw drift is often a good trade-off.
